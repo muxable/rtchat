@@ -243,6 +243,7 @@ jobs:
           }
 
           install_package "ndk;$ndk" "$sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          install_package 'cmake;3.22.1' "$sdk/cmake/3.22.1/bin/cmake"
           install_package 'system-images;android-35;google_apis;x86_64' "$sdk/system-images/android-35/google_apis/x86_64/system.img"
       - name: Run Kotlin parity tests against the Python tensors
         if: runner.os == 'Linux'
