@@ -40,13 +40,14 @@ class MainActivity : FlutterActivity() {
     ttsServiceChannel.setMethodCallHandler { call, result ->
       when (call.method) {
         "start" -> {
-          TtsService.start(
-              this,
-              call.argument<String>("title") ?: "",
-              call.argument<String>("text") ?: "",
-              call.argument<String>("turnOff") ?: "",
-          )
-          result.success(true)
+          val started =
+              TtsService.start(
+                  this,
+                  call.argument<String>("title") ?: "",
+                  call.argument<String>("text") ?: "",
+                  call.argument<String>("turnOff") ?: "",
+              )
+          result.success(started)
         }
 
         "stop" -> {
