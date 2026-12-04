@@ -99,6 +99,15 @@ jobs:
             # themselves without a model, so they only added launches that could flake.
             set -u
 
+            # Wait for the emulator's virtual network to come up so tests can reach
+            # the Firebase emulators on 10.0.2.2 without failing with errno 101.
+            for _ in $(seq 1 30); do
+              if adb shell ip route get 10.0.2.2 >/dev/null 2>&1; then
+                break
+              fi
+              sleep 2
+            done
+
             attempt() {
               timeout --kill-after=30s 20m flutter test integration_test/app_test.dart --reporter expanded
             }
