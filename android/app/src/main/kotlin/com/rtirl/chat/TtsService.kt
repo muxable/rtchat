@@ -1,5 +1,6 @@
 package com.rtirl.chat
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -26,6 +27,7 @@ class TtsService : Service() {
     private const val NOTIFICATION_ID = 6853027
 
     private const val ACTION_START = "com.rtirl.chat.tts.START"
+    private const val ACTION_STOP = "com.rtirl.chat.tts.STOP"
     private const val ACTION_TURN_OFF = "com.rtirl.chat.tts.TURN_OFF"
 
     private const val EXTRA_TITLE = "title"
@@ -39,12 +41,14 @@ class TtsService : Service() {
     var isRunning = false
       private set
 
+    @Volatile private var startRequested = false
+
     fun start(
         context: Context,
         title: String,
         text: String,
         turnOff: String,
-    ) {
+    ): Boolean {
       val intent =
           Intent(context, TtsService::class.java).apply {
             action = ACTION_START
@@ -53,11 +57,33 @@ class TtsService : Service() {
             putExtra(EXTRA_TURN_OFF, turnOff)
           }
 
-      ContextCompat.startForegroundService(context, intent)
+      return try {
+        ContextCompat.startForegroundService(context, intent)
+        startRequested = true
+        true
+      } catch (_: IllegalStateException) {
+        // Android 12+ may refuse to start a foreground service from the background.
+        false
+      }
     }
 
     fun stop(context: Context) {
-      context.stopService(Intent(context, TtsService::class.java))
+      val intent = Intent(context, TtsService::class.java).setAction(ACTION_STOP)
+      if (!isRunning && !startRequested) {
+        context.stopService(intent)
+        return
+      }
+      try {
+        // Route stop through the service so stopService() cannot race ahead of a
+        // just-requested startForegroundService() before it calls startForeground(),
+        // which crashes with ForegroundServiceDidNotStartInTimeException.
+        ContextCompat.startForegroundService(context, intent)
+      } catch (_: IllegalStateException) {
+        // Android refused to start from the background, so no start is pending and
+        // stopping directly is safe.
+        startRequested = false
+        context.stopService(intent)
+      }
     }
   }
 
@@ -65,11 +91,10 @@ class TtsService : Service() {
   private lateinit var contentPendingIntent: PendingIntent
   private lateinit var turnOffPendingIntent: PendingIntent
 
-  private var channelCreated = false
   private var lastTitle: String? = null
   private var lastText: String? = null
   private var lastTurnOff: String? = null
-  private var foregroundStarted = false
+  private var lastNotification: Notification? = null
 
   override fun onCreate() {
     super.onCreate()
@@ -87,9 +112,21 @@ class TtsService : Service() {
       flags: Int,
       startId: Int,
   ): Int {
-    if (intent?.action == ACTION_TURN_OFF) {
-      channel?.invokeMethod("turnOff", null)
-      stopSelf()
+    if (intent?.action == ACTION_STOP || intent?.action == ACTION_TURN_OFF) {
+      // Every startForegroundService() call must be matched by startForeground()
+      // before stopping, or Android throws ForegroundServiceDidNotStartInTimeException.
+      val notification =
+          lastNotification
+              ?: buildNotification(
+                  lastTitle ?: "Text to speech",
+                  lastText ?: "",
+                  lastTurnOff ?: "Turn off",
+              )
+      promoteToForeground(notification)
+      if (intent.action == ACTION_TURN_OFF) {
+        channel?.invokeMethod("turnOff", null)
+      }
+      stopTtsService(startId)
       return START_NOT_STICKY
     }
 
@@ -97,39 +134,62 @@ class TtsService : Service() {
     val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
     val turnOff = intent?.getStringExtra(EXTRA_TURN_OFF) ?: "Turn off"
 
-    val unchanged =
-        foregroundStarted && title == lastTitle && text == lastText && turnOff == lastTurnOff
+    val notification =
+        if (
+            lastNotification != null &&
+                title == lastTitle &&
+                text == lastText &&
+                turnOff == lastTurnOff
+        ) {
+          lastNotification!!
+        } else {
+          buildNotification(title, text, turnOff).also {
+            lastTitle = title
+            lastText = text
+            lastTurnOff = turnOff
+            lastNotification = it
+          }
+        }
 
-    if (!unchanged) {
-      val notification = buildNotification(title, text, turnOff)
-
-      ServiceCompat.startForeground(
-          this,
-          NOTIFICATION_ID,
-          notification,
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-          } else {
-            0
-          },
-      )
-
-      lastTitle = title
-      lastText = text
-      lastTurnOff = turnOff
-      foregroundStarted = true
-    }
+    // Always call startForeground() so every startForegroundService() call satisfies
+    // Android's foreground promotion contract, even when the notification text is unchanged.
+    promoteToForeground(notification)
 
     isRunning = true
     return START_NOT_STICKY
   }
 
+  private fun promoteToForeground(notification: Notification) {
+    ServiceCompat.startForeground(
+        this,
+        NOTIFICATION_ID,
+        notification,
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else {
+          0
+        },
+    )
+  }
+
+  private fun stopTtsService(startId: Int) {
+    // A newer start may already be queued and must not be cancelled.
+    if (!stopSelfResult(startId)) {
+      return
+    }
+    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    notificationManager.cancel(NOTIFICATION_ID)
+    isRunning = false
+    startRequested = false
+  }
+
   override fun onDestroy() {
     isRunning = false
-    foregroundStarted = false
+    startRequested = false
     lastTitle = null
     lastText = null
     lastTurnOff = null
+    lastNotification = null
 
     super.onDestroy()
   }
