@@ -9,9 +9,12 @@ import 'package:provider/provider.dart';
 import 'package:rtchat/l10n/app_localizations.dart';
 import 'package:rtchat/models/channels.dart';
 import 'package:rtchat/models/stream_preview.dart';
+import 'package:rtchat/models/stream_resolver.dart';
+import 'package:rtchat/models/twitch_gql_api.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
+import 'package:better_native_video_player/better_native_video_player.dart';
 
 class StreamPreview extends StatefulWidget {
   const StreamPreview({super.key, required this.channel});
@@ -35,10 +38,22 @@ class _StreamPreviewState extends State<StreamPreview> {
   late Uri url;
   bool _isControllerReady = false;
 
+  final StreamResolver _streamResolver = StreamResolver();
+
   var _isOverlayActive = false;
   Timer? _overlayTimer;
   String? _playerState;
   Timer? _promptTimer;
+
+  String? _nativeStreamUrl;
+  bool _isResolvingStream = false;
+  String? _nativePlayerError;
+
+  NativeVideoPlayerController? _nativeController;
+  bool _isInitializingNativePlayer = false;
+
+  bool? _previousNativeMode;
+  int _streamRequestId = 0;
 
   @override
   void initState() {
@@ -171,12 +186,143 @@ class _StreamPreviewState extends State<StreamPreview> {
     }
   }
 
+  bool get _isTwitch => widget.channel.provider == Providers.twitch;
+
+  /// Resolves the native stream URL for the selected channel.
+  Future<void> _resolveNativeStream() async {
+    final requestId = ++_streamRequestId;
+
+    setState(() {
+      _isResolvingStream = true;
+      _nativePlayerError = null;
+      _nativeStreamUrl = null;
+    });
+
+    try {
+      final streamUrl = await _streamResolver.resolve(widget.channel);
+
+      if (!mounted || requestId != _streamRequestId) {
+        return;
+      }
+
+      setState(() {
+        _nativeStreamUrl = streamUrl;
+        _isResolvingStream = false;
+
+        if (streamUrl == null) {
+          _nativePlayerError = 'Unable to resolve stream.';
+        }
+      });
+
+      if (streamUrl != null) {
+        await _initializeNativePlayer(streamUrl, requestId);
+      }
+    } catch (e) {
+      if (!mounted || requestId != _streamRequestId) {
+        return;
+      }
+
+      setState(() {
+        _isResolvingStream = false;
+        _nativePlayerError = 'Failed to resolve stream.';
+      });
+
+      debugPrint('Stream resolution failed: $e');
+    }
+  }
+
+  /// Initializes the native video player with the resolved HLS URL.
+  Future<void> _initializeNativePlayer(String streamUrl, int requestId) async {
+    if (_nativeController != null || _isInitializingNativePlayer) {
+      return;
+    }
+
+    _isInitializingNativePlayer = true;
+
+    final controller = NativeVideoPlayerController(
+      id: identityHashCode(this),
+      autoPlay: true,
+    );
+
+    setState(() {
+      _nativeController = controller;
+    });
+
+    try {
+      await controller.initialize();
+
+      if (!mounted ||
+          requestId != _streamRequestId ||
+          _nativeController != controller) {
+        return;
+      }
+
+      await controller.load(
+        url: streamUrl,
+        headers:
+            widget.channel.provider == Providers.twitch
+                ? TwitchGqlApi.playbackHttpHeaders
+                : null,
+      );
+    } catch (e) {
+      debugPrint('Native player initialization failed: $e');
+
+      if (mounted && requestId == _streamRequestId) {
+        setState(() {
+          _nativePlayerError = 'Unable to start native player.';
+        });
+      }
+    } finally {
+      _isInitializingNativePlayer = false;
+    }
+  }
+
+  /// Disposes the native player and clears its resolved stream URL.
+  void _disposeNativePlayer() {
+    _streamRequestId++;
+
+    final controller = _nativeController;
+
+    _nativeController = null;
+    _nativeStreamUrl = null;
+    _nativePlayerError = null;
+    _isResolvingStream = false;
+    _isInitializingNativePlayer = false;
+
+    controller?.dispose();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+
+    final model = Provider.of<StreamPreviewModel>(context);
+
+    final useNativePlayer = model.useNativePlayer;
+
+    if (_previousNativeMode == null) {
+      _previousNativeMode = useNativePlayer;
+      return;
+    }
+
+    if (_previousNativeMode != useNativePlayer) {
+      _previousNativeMode = useNativePlayer;
+
+      _disposeNativePlayer();
+
+      if (mounted) {
+        setState(() {});
+      }
+    }
+  }
+
   @override
   void dispose() {
-    super.dispose();
-
     _promptTimer?.cancel();
     _overlayTimer?.cancel();
+
+    _disposeNativePlayer();
+    _streamResolver.dispose();
 
     // on iOS, the webview is not disposed when the widget is disposed.
     // this causes audio to keep playing even when the widget is closed.
@@ -184,6 +330,8 @@ class _StreamPreviewState extends State<StreamPreview> {
     if (Platform.isIOS) {
       _controller.loadHtmlString(" ");
     }
+
+    super.dispose();
   }
 
   @override
@@ -194,6 +342,10 @@ class _StreamPreviewState extends State<StreamPreview> {
       _playerState = null;
       _isOverlayActive = false;
       _overlayTimer?.cancel();
+
+      // Reset native playback when switching channels.
+      _disposeNativePlayer();
+
       url = newUrl;
       if (_isControllerReady) {
         _controller.loadRequest(newUrl);
@@ -212,10 +364,32 @@ class _StreamPreviewState extends State<StreamPreview> {
     }
   }
 
-  bool get _isTwitch => widget.channel.provider == Providers.twitch;
+  /// Builds the native player or its loading/error state.
+  Widget _buildNativePlayer() {
+    if (_nativeController == null) {
+      return const ColoredBox(
+        color: Colors.black,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
 
-  @override
-  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        NativeVideoPlayer(controller: _nativeController!),
+        if (_isResolvingStream || _isInitializingNativePlayer)
+          const Center(child: CircularProgressIndicator()),
+        if (_nativePlayerError != null)
+          Center(
+            child: Text(
+              _nativePlayerError!,
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildWebViewPlayer() {
     if (!_isTwitch) {
       // other players don't report their state, so they use their own
       // controls rather than our overlay.
@@ -351,5 +525,31 @@ class _StreamPreviewState extends State<StreamPreview> {
           ),
       ],
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = Provider.of<StreamPreviewModel>(context);
+
+    // Use native playback when enabled in settings.
+    if (model.useNativePlayer) {
+      if (_nativeStreamUrl == null &&
+          !_isResolvingStream &&
+          _nativePlayerError == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              model.useNativePlayer &&
+              _nativeStreamUrl == null &&
+              !_isResolvingStream) {
+            _resolveNativeStream();
+          }
+        });
+      }
+
+      return _buildNativePlayer();
+    }
+
+    // Otherwise, preserve the existing Twitch WebView implementation.
+    return _buildWebViewPlayer();
   }
 }

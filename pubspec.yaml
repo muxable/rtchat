@@ -46,6 +46,11 @@ dependencies:
   webview_flutter: ^4.14.1
   webview_flutter_android: ^4.14.1
   webview_flutter_wkwebview: ^3.27.2
+  better_native_video_player:
+    git:
+      url: https://github.com/francislavoie/flutter-native-video-player.git
+      ref: background-playback
+http: ^1.6.0
 
 dev_dependencies:
   audioplayers_platform_interface: ^7.2.0

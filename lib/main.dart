@@ -54,6 +54,7 @@ import 'package:rtchat/screens/settings/events/prediction.dart';
 import 'package:rtchat/screens/settings/events/raid.dart';
 import 'package:rtchat/screens/settings/events/raiding.dart';
 import 'package:rtchat/screens/settings/events/subscription.dart';
+import 'package:rtchat/screens/settings/experiments.dart';
 import 'package:rtchat/screens/settings/quick_links.dart';
 import 'package:rtchat/screens/settings/settings.dart';
 import 'package:rtchat/screens/settings/third_party.dart';
@@ -485,6 +486,7 @@ class _AppState extends State<App> {
                 );
               },
               '/settings': (context) => const SettingsScreen(),
+              '/settings/experiments': (context) => const ExperimentsScreen(),
               '/settings/accounts': (context) => const AccountsScreen(),
               '/settings/badges': (context) => const TwitchBadgesScreen(),
               '/settings/activity-feed':

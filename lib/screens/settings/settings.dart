@@ -319,6 +319,19 @@ class SettingsScreen extends StatelessWidget {
                   );
                 },
               ),
+              Consumer<StyleModel>(
+                builder: (context, styleModel, child) {
+                  if (!styleModel.isDiscoModeAvailable) {
+                    return const SizedBox.shrink();
+                  }
+                  return ListTile(
+                    title: const Text('Experiments'),
+                    onTap: () {
+                      Navigator.pushNamed(context, "/settings/experiments");
+                    },
+                  );
+                },
+              ),
             ],
           );
         },

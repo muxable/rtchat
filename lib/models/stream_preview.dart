@@ -6,6 +6,14 @@ class StreamPreviewModel extends ChangeNotifier {
   var _isHighDefinition = false;
   var _volume = 0;
   var _showBatteryPrompt = true;
+  var _useNativePlayer = false;
+
+  bool get useNativePlayer => _useNativePlayer;
+
+  set useNativePlayer(bool value) {
+    _useNativePlayer = value;
+    notifyListeners();
+  }
 
   bool get isHighDefinition => _isHighDefinition;
 
@@ -38,11 +46,15 @@ class StreamPreviewModel extends ChangeNotifier {
     if (json['showBatteryPrompt'] != null) {
       _showBatteryPrompt = json['showBatteryPrompt'];
     }
+    if (json['useNativePlayer'] != null) {
+      _useNativePlayer = json['useNativePlayer'];
+    }
   }
 
   Map<String, dynamic> toJson() => {
     'isHighDefinition': _isHighDefinition,
     'volume': _volume,
     'showBatteryPrompt': _showBatteryPrompt,
+    'useNativePlayer': _useNativePlayer,
   };
 }
