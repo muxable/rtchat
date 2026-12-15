@@ -48,11 +48,11 @@ class _QrScannerState extends State<_QrScanner> {
           errorBuilder: (context, error) => _ScannerError(error: error),
           onDetect: _onDetect,
         ),
-        Positioned(
-          top: 50,
-          left: 0,
-          right: 0,
-          child: _ScannerControls(controller: _controller),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: _ScannerControls(controller: _controller),
+          ),
         ),
       ],
     );
